@@ -85,6 +85,40 @@ HELP_DATABASE: Dict[str, Dict[str, any]] = {
         "aliases": [],
         "keywords": ["node", "info", "signal", "snr", "status", "details", "rssi"]
     },
+    "/path": {
+        "category": "Network",
+        "description": "Show the MeshCore route (repeater hops) the radio has cached for a node. MeshCore only.",
+        "usage": "/path <name or key>",
+        "examples": [
+            "/path ELP-Moon",
+            "/path FEDC"
+        ],
+        "aliases": [],
+        "keywords": ["path", "route", "hops", "repeater", "trace", "meshcore", "routing"]
+    },
+    "/address": {
+        "category": "Navigation",
+        "description": "Offline turn-by-turn driving directions between two addresses. Works with no internet.",
+        "usage": "/address <from> to <to>",
+        "examples": [
+            "/address 1216 Olive Ave to 4601 Hastings Dr",
+            "/address Las Cruces to Albuquerque"
+        ],
+        "aliases": ["/directions", "/route", "/nav"],
+        "keywords": ["address", "directions", "route", "navigate", "drive", "map", "gps", "turn", "offline"]
+    },
+    "/near": {
+        "category": "Navigation",
+        "description": "Finds the closest fuel, food, stores, pharmacies, hospitals, lodging, ATMs, parks or water to you or to an address. Works offline.",
+        "usage": "/near <category> [address]",
+        "examples": [
+            "/near fuel",
+            "/near food 1216 Olive Ave",
+            "/near hospital"
+        ],
+        "aliases": ["/nearby", "/closest"],
+        "keywords": ["near", "nearby", "closest", "fuel", "gas", "food", "restaurant", "store", "pharmacy", "hospital", "hotel", "atm", "park", "water"]
+    },
     "/track": {
         "category": "Network",
         "description": "Track a node - get notified when they send their next message or heartbeat. Shows current status (GPS, SNR, battery) immediately, then sends update when detected.",

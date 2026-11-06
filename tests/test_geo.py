@@ -1,0 +1,98 @@
+"""Tests for the offline geo module (no map data required)."""
+
+import pickle
+import sys
+import tempfile
+from array import array
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "utilities"))
+
+from mesh_master.geo import GeoStore, _norm, haversine  # noqa: E402
+
+
+def _store(tmp_path):
+    """A 5-node chain: 0-1-2-3-4 with two address streets."""
+    lats = array("d", [31.7600, 31.7610, 31.7700, 31.7900, 31.8000])
+    lons = array("d", [-106.4900, -106.4880, -106.4870, -106.4860, -106.4850])
+    off = array("i", [0, 1, 3, 5, 7, 8])
+    dst = array("i", [1, 0, 2, 1, 3, 2, 4, 3])
+    wt = array("f", [100, 100, 150, 150, 1000, 1000, 1200, 1200])
+    enm = array("i", [0, 0, 1, 1, 2, 2, 3, 3])
+    blob = {
+        "built_at": 0,
+        "bounds": (31.0, -107.0, 32.0, -106.0),
+        "lats": lats, "lons": lons,
+        "off": off, "dst": dst, "wt": wt, "enm": enm,
+        "streets": ["Olive Avenue", "Cotton Street", "Piedras Street", "Pershing Drive"],
+        "addr": {"olive avenue": [(1200, 1), (1216, 0)], "cotton street": [(100, 2)]},
+        "places": {"walmart": 4},
+        "poi_lat": array("d", [31.7612]),
+        "poi_lon": array("d", [-106.4879]),
+        "poi_cat": ["fuel"],
+        "poi_name": ["Shell"],
+    }
+    path = tmp_path / "geo.pkl"
+    path.write_bytes(pickle.dumps(blob))
+    return GeoStore(str(path))
+
+
+def test_normalizes_street_suffixes():
+    assert _norm("1216 N. Olive Ave.") == "1216 north olive avenue"
+
+
+def test_exact_house_number_beats_interpolation(tmp_path):
+    store = _store(tmp_path)
+    hit = store.geocode("1216 Olive Avenue")
+    assert hit["match"] == "exact"
+    assert hit["node"] == 0
+
+
+def test_interpolates_between_known_numbers(tmp_path):
+    store = _store(tmp_path)
+    hit = store.geocode("1208 Olive Avenue")
+    assert hit["match"] == "interpolated"
+
+
+def test_number_past_known_range_is_flagged_approximate(tmp_path):
+    store = _store(tmp_path)
+    assert store.geocode("9999 Olive Avenue")["match"] == "approximate"
+
+
+def test_place_and_coordinate_lookups(tmp_path):
+    store = _store(tmp_path)
+    assert store.geocode("Walmart")["match"] == "place"
+    assert store.geocode("31.76,-106.49")["match"] == "coords"
+    assert store.geocode("Nowhere Road") is None
+
+
+def test_route_reports_distance_and_streets(tmp_path):
+    store = _store(tmp_path)
+    route = store.route(0, 4)
+    assert route is not None
+    assert route["meters"] > 0
+    assert [s["street"] for s in route["steps"]]
+
+
+def test_unreachable_nodes_return_none(tmp_path):
+    store = _store(tmp_path)
+    assert store.route(0, 99) is None
+
+
+def test_directions_render_and_respect_limit(tmp_path):
+    store = _store(tmp_path)
+    text = GeoStore.format_directions(store.route(0, 4), max_chars=120)
+    assert len(text) <= 120
+    assert "🧭" in text
+
+
+def test_near_matches_category_aliases(tmp_path):
+    store = _store(tmp_path)
+    for cat in ("fuel", "gas", "petrol"):
+        hits = store.nearest_pois(31.7610, -106.4880, cat)
+        assert hits and hits[0]["name"] == "Shell"
+
+
+def test_missing_file_is_not_loaded(tmp_path):
+    assert GeoStore(str(tmp_path / "nope.pkl")).loaded is False

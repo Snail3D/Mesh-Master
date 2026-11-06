@@ -144,6 +144,10 @@
   "meshcore_tcp_host": "",
   "meshcore_tcp_port": 4403,
   "meshcore_ble_address": "",
+  "meshcore_ble_pin": "",
   "meshcore_auto_reconnect": true,
-  "radio_protocol": "auto"
+  "radio_protocol": "auto",
+  "geo_enabled": true,
+  "geo_data_file": "data/geo/geo.pkl",
+  "geo_max_chars": 320
 }

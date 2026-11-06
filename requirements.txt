@@ -21,3 +21,6 @@ python-telegram-bot>=21.11.1,<22
 # dashboard CPU/GPU metrics silently blank).
 psutil>=5.9
 nvidia-ml-py>=12.0
+# Only needed by scripts/build_geo.py (building the offline map database).
+# The runtime reads the prebuilt pickle, so this is not required to run.
+osmium>=4.0

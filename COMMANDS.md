@@ -958,6 +958,55 @@ Controls max message retransmissions across mesh.
 
 ---
 
+### `/address`
+**Aliases:** `/directions`, `/route`, `/nav`
+**Function:** Offline turn-by-turn driving directions between two addresses
+**Scope:** Any user (DM or channel)
+**Example:**
+```
+/address 1216 Olive Ave to 4601 Hastings Dr
+/address Las Cruces to Albuquerque
+```
+Runs entirely offline from OpenStreetMap data built by `scripts/build_geo.py`.
+Replies are compact and LoRa-sized: total distance, ETA, then each street leg.
+House numbers are matched exactly when known, otherwise interpolated between the
+nearest known numbers on that street, and the reply marks the result as
+approximate. Requires the offline map to be installed.
+
+---
+
+### `/near`
+**Aliases:** `/nearby`, `/closest`
+**Function:** Closest places of a type, offline
+**Scope:** Any user (DM or channel)
+**Example:**
+```
+/near fuel
+/near food 1216 Olive Ave
+/near hospital
+```
+Categories: `fuel`, `food`, `store`, `pharmacy`, `hospital`, `lodging`, `atm`,
+`park`, `water`. With no address it uses your node's GPS fix; pass an address to
+anchor anywhere else. Returns the three closest matches with distances.
+
+---
+
+### `/path`
+**Function:** Show the MeshCore repeater route to a node
+**Scope:** Any MeshCore connection (DM or channel)
+**Example:**
+```
+/path ELP-Moon
+```
+Shows both directions: the path that node's messages took to reach Mesh Master,
+and the path replies take back. Hop hashes resolve to contact names where one
+matches. A peer in radio range reports `direct — 0 hops`. Bare `path ELP-Moon`
+works too, and names with spaces are fine. MeshCore only learns a route after
+traffic has travelled it, so a fresh contact reports as flooded until you
+message it once.
+
+---
+
 ### `/stop` (Admin)
 **Aliases:** `/exit`
 **Function:** Stop the entire Mesh Master service (admin only)

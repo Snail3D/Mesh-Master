@@ -2,6 +2,60 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.7.0] - 2026-11-06
+
+### Added
+- **Offline maps: `/address` and `/near`.** Turn-by-turn driving directions
+  between two addresses and nearest-place lookup (fuel, food, stores,
+  pharmacies, hospitals, lodging, ATMs, parks, water) with **no internet
+  connection**. Data is built once from OpenStreetMap extracts by
+  `scripts/build_geo.py` and stored as a single pickle; queries are answered
+  from memory. Measured on a Raspberry Pi 5: a 304 k-node city graph builds in
+  ~6 s and routes in 30–150 ms.
+  - `/address 1216 Olive Ave to 4601 Hastings Dr` → `🧭 3.8mi ~9min` plus
+    street-by-street legs, truncated to a LoRa-friendly length.
+  - `/near fuel` uses the sender's GPS fix; `/near food <address>` anchors
+    anywhere instead.
+  - Aliases: `/directions`, `/route`, `/nav`, `/nearby`, `/closest`.
+  - Address matching degrades gracefully: exact house number → numeric
+    interpolation between known numbers → street midpoint, and the reply says
+    when a position is approximate.
+  - Config: `geo_enabled`, `geo_data_file`, `geo_max_chars`.
+  - Help database, command categories, `COMMANDS.md` and the AI system prompt
+    all describe the new commands.
+
+- **`/path <name|key>`** (also bare `path …`): shows the MeshCore route the
+  radio has cached for a contact — hop count, hash width, and each repeater
+  hash resolved to a contact name when it matches one. With no cached route it
+  asks the radio for the advert path and then runs an on-air path discovery.
+  MeshCore only; needs a live MeshCore connection.
+- **`meshcore_ble_pin`** config key: six-digit Bluetooth pairing PIN for
+  MeshCore companions. When the device is already bonded, a failing
+  `BleakClient.pair()` no longer kills the connection — the manager retries
+  without the PIN.
+- MeshCore route reports (`PATH_RESPONSE` / `ADVERT_PATH`) are now cached by
+  public-key prefix, since the library never merges them into its contacts.
+
+### Fixed
+- **"255 hops" in Telegram forwards.** The companion firmware writes
+  `pkt->isRouteFlood() ? pkt->path_len : 0xFF`, so `0xFF` marks a *direct*
+  delivery and every other value is the flood hop count. The old code printed
+  the raw byte, showing `255 hops` for direct messages. The manager now
+  normalizes it into `path_len` (hop count, `None` when direct) plus a
+  `direct` flag, so forwards read `(direct)` or `(N hops (flood))`.
+- **`/path` showed the wrong direction and reversed hop order.** Hop lists are
+  stored in on-air order (`Mesh::removeSelfFromPath` shifts the path left as
+  each repeater consumes its hash), so the old `.reverse()` reported the route
+  backwards. `/path` now prints the inbound route (the path a message actually
+  took to reach us) and the outbound route separately.
+- **`/path` reported an in-range peer as flooded.** A contact with
+  `out_path_len == 0` and an empty path is a *direct* zero-hop route — which is
+  what the MeshCore app shows as "direct" — not a missing route. Only `-1`/
+  `255` mean flood.
+- **`/path` truncated multi-word names.** `FEDC Repeater` was looked up as
+  `FEDC`; the whole argument is now used, and matches are ranked
+  exact-name → public-key prefix → substring.
+
 ## [2.6.9] - 2026-10-31
 
 ### Security

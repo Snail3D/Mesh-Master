@@ -6,7 +6,7 @@
   <img src="https://ytcards.demolab.com/?id=X034-Q5VDd8&title=&lang=en&timestamp=&background_color=%230d1117&title_color=%23ffffff&stats_color=%23dedede&max_title_lines=1&width=480&border_radius=5&duration=" alt="Watch the video">
 </a>
 
-### v2.6.9 — Off-Grid AI Operations Suite
+### v2.7.0 — Off-Grid AI Operations Suite
 
 **MESH MASTER** is a resilient copilot for Meshtastic and MeshCore LoRa mesh networks. It remembers conversations, relays messages across networks, handles async messaging, runs games, and maintains operations even when internet is unavailable.
 
@@ -16,14 +16,21 @@
 
 ---
 
-## 🆕 What's New in v2.6.9
+## 🆕 What's New in v2.7.0
 
-- **MeshCore Protocol Support** — Dual-protocol mesh networking (Meshtastic + MeshCore) with automatic protocol detection
-- **OpenAI-Compatible AI Provider** — Connect any OpenAI-compatible endpoint (MLX, LM Studio, vLLM, Ollama OpenAI mode) with automatic Ollama fallback
-- **Hermes Agent Integration** — Admins can escalate to a full Hermes agent with computer control via `/hermes` or `@hermes`
-- **Two-Tier Agentic AI** — Regular users get an agentic personal assistant; admins get full system control
-- **OrbStack/Docker Support** — Run Mesh Master in Docker with serial passthrough and host MLX endpoint access
-- **Hermes Bridge v2** — Direct synchronous bridge replacing the old file-queue approach
+- **Offline Maps (`/address`, `/near`)** — Turn-by-turn directions between any
+  two addresses and nearest-place lookup, entirely offline. Built from
+  OpenStreetMap extracts with `scripts/build_geo.py`.
+- **MeshCore Route Inspection (`/path`)** — See the repeater path a node's
+  messages take to reach you, and the path replies take back.
+- **MeshCore BLE Pairing** — `meshcore_ble_pin` config key; already-bonded
+  radios reconnect even when the pairing call fails.
+- **MeshCore Protocol Support** — Dual-protocol mesh networking (Meshtastic +
+  MeshCore) with automatic protocol detection
+- **OpenAI-Compatible AI Provider** — Connect any OpenAI-compatible endpoint
+  (MLX, LM Studio, vLLM, Ollama OpenAI mode) with automatic Ollama fallback
+- **Hermes Agent Integration** — Admins can escalate to a full Hermes agent with
+  computer control via `/hermes` or `@hermes`
 
 ---
 
@@ -130,6 +137,29 @@ Mesh Master v2.6 supports both Meshtastic and MeshCore protocols:
 | `radio_protocol` | `auto`, `meshtastic`, `meshcore` | Protocol selection. `auto` probes at startup |
 | `use_meshcore` | `true`/`false` | Enable MeshCore alongside Meshtastic |
 | `meshcore_connection_type` | `serial`, `ble`, `tcp` | How to connect to the MeshCore device |
+| `meshcore_ble_address` | MAC address | BLE companion to connect to, e.g. `CC:9D:0C:31:E3:79` |
+| `meshcore_ble_pin` | 6 digits | Pairing PIN shown by the device. Only needed for the first pairing |
+
+### Route inspection (`/path`)
+
+On a MeshCore connection, `/path <name or key>` shows both directions of the
+route for a contact. The inbound line is the path that node's messages
+actually took to reach Mesh Master:
+
+```
+🧭 Route: ELP-Moon → MeshMaster
+Path in: 2 hops (1-byte hashes)
+ELP-Moon [a1] → FEDC Repeater [b2] → MeshMaster
+
+Path out: 2 hops (1-byte hashes)
+MeshMaster → ELP-Moon [a1] → FEDC Repeater [b2]
+```
+
+A peer in direct radio range reports as `direct — 0 hops`. When the radio has
+no route cached, `/path` asks for the advert path and runs an on-air path
+discovery; until a route is learned the reply says the node is flooded. Send it
+one message and re-run `/path`. Names with spaces work, and matches are ranked
+exact-name → public-key prefix → substring.
 
 ### macOS BLE Connection (LaunchAgent required)
 
@@ -185,6 +215,77 @@ Only one BLE client can hold the radio at a time — disconnect any MeshCore com
 | Python pkg | `meshtastic` | `meshcore` |
 | Clients | Many apps | Web/Android/iOS/CLI |
 
+
+---
+
+## 🗺 Offline Maps (`/address`, `/near`)
+
+Mesh Master can give driving directions and find nearby places with **no
+internet connection**, using OpenStreetMap data stored on the Pi.
+
+```
+/address 1216 Olive Ave to 4601 Hastings Dr
+/near fuel
+/near food 1216 Olive Ave
+```
+
+### Building the map data
+
+The map is not shipped with the repo — you build it once for your own area.
+`scripts/build_geo.py` downloads the OpenStreetMap extracts, clips them to a
+bounding box, and writes a single pickle that is loaded at runtime.
+
+```bash
+# 1. pyosmium parses the raw .osm.pbf extracts
+.venv/bin/pip install osmium
+
+# 2. Build for the default corridor (El Paso → Las Cruces → Albuquerque → Santa Fe)
+PYTHONPATH=scripts/utilities .venv/bin/python scripts/build_geo.py
+
+# ...or for your own area: S,W,N,E
+PYTHONPATH=scripts/utilities .venv/bin/python scripts/build_geo.py \
+    --bbox 31.30,-107.30,36.10,-105.60
+
+# ...or reuse extracts you already downloaded
+PYTHONPATH=scripts/utilities .venv/bin/python scripts/build_geo.py \
+    --from-pbf data/geo/texas.osm.pbf data/geo/new-mexico.osm.pbf
+```
+
+Extracts come from [Geofabrik](https://download.geofabrik.de/north-america/us.html)
+(`<state>-latest.osm.pbf`). The default sources are `new-mexico` and `texas`;
+edit `SOURCES` in the script to target another region.
+
+| Output | Size (corridor) |
+|--------|-----------------|
+| `data/geo/geo.pkl` — graph + addresses + POIs | tens of MB |
+| Raw `.osm.pbf` extracts (only needed to rebuild) | ~825 MB |
+
+You can delete the `.pbf` files after building; only `geo.pkl` is read at
+runtime. Keep `data/geo/` out of git — it is large and machine-specific.
+
+### How a query is answered
+
+1. **Geocode** — house number matched exactly, otherwise interpolated between
+   the nearest known numbers on that street, otherwise the street midpoint.
+   The reply says `(approx start)` / `(approx end)` when it guessed.
+2. **Route** — A\* over the road graph, with a haversine heuristic. Measured at
+   30–150 ms on a Raspberry Pi 5 for city-scale queries.
+3. **Format** — consecutive segments on the same street are merged, hops under
+   80 m are dropped, and the whole reply is truncated to `geo_max_chars`
+   (default 320) so it fits in a couple of LoRa messages.
+
+### Configuration
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `geo_enabled` | `true` | Enable `/address` and `/near` |
+| `geo_data_file` | `data/geo/geo.pkl` | Map database path |
+| `geo_max_chars` | `320` | Reply length cap |
+
+The map loads lazily on first use, so a missing or stale database costs nothing
+until someone asks for directions.
+
+---
 ---
 
 ## 🤖 Hermes Agent Integration
@@ -289,6 +390,11 @@ Control your mesh from Telegram with remote commands and notifications.
 - `/nodes` — List all reachable nodes
 - `/node <shortname>` — Show signal details
 - `/optout`, `/optin` — Control relay receipt
+- `/path <name>` — MeshCore repeater route to a node
+
+**Navigation (offline)**
+- `/address <from> to <to>` — Driving directions between two addresses
+- `/near <fuel|food|store|pharmacy|hospital|lodging|atm|park|water>` — Closest places
 
 **Mesh Mail**
 - `/m <box> <msg>` — Send to mailbox

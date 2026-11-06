@@ -248,3 +248,6 @@ id_ed25519*
 stats_persistence.json
 mesh-master.py.backup
 *.backup
+
+# Offline map data (large, machine-specific, rebuild with scripts/build_geo.py)
+data/geo/

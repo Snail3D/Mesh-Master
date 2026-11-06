@@ -123,6 +123,7 @@ from mesh_master import (
 from mesh_master.alarm_timer_manager import AlarmTimerManager
 from mesh_master.command_utils import promote_bare_command
 from mesh_master.meshcore_manager import MeshCoreManager, MESHCORE_AVAILABLE
+from mesh_master.geo import GeoStore, POI_CATEGORIES, METERS_PER_MILE
 # Make sure DEBUG_ENABLED exists before any logger/filter classes use it
 # -----------------------------
 # Global Debug & Noise Patterns
@@ -2940,6 +2941,10 @@ CONFIG_HIDDEN_KEYS = {
     "meshcore_tcp_host",
     "meshcore_tcp_port",
     "meshcore_ble_address",
+    "meshcore_ble_pin",
+    "geo_enabled",
+    "geo_data_file",
+    "geo_max_chars",
     "meshcore_auto_reconnect",
     "radio_protocol",
     "use_meshcore",
@@ -3000,6 +3005,10 @@ CONFIG_KEY_FRIENDLY_NAMES: Dict[str, str] = {
     "meshcore_tcp_host": "MeshCore TCP host",
     "meshcore_tcp_port": "MeshCore TCP port",
     "meshcore_ble_address": "MeshCore BLE address",
+    "meshcore_ble_pin": "MeshCore BLE PIN",
+    "geo_enabled": "Offline maps",
+    "geo_data_file": "Offline map file",
+    "geo_max_chars": "Directions length limit",
     "meshcore_auto_reconnect": "MeshCore auto-reconnect",
     "serial_port": "Serial port",
     "serial_baud": "Serial baud rate",
@@ -3126,6 +3135,10 @@ CONFIG_KEY_EXPLAINERS: Dict[str, str] = {
     "meshcore_tcp_host": "Hostname or IP for TCP MeshCore connection.",
     "meshcore_tcp_port": "TCP port for MeshCore connection (default 4403).",
     "meshcore_ble_address": "Bluetooth address for BLE MeshCore connection.",
+    "meshcore_ble_pin": "Six-digit Bluetooth pairing PIN shown by the MeshCore device. Leave empty for already-bonded devices.",
+    "geo_enabled": "Enable offline /address and /near lookups. Requires building the map data first.",
+    "geo_data_file": "Path to the offline map database built by scripts/build_geo.py.",
+    "geo_max_chars": "Maximum characters in a /address reply before it is truncated (LoRa-friendly default: 320).",
     "meshcore_auto_reconnect": "Automatically reconnect to the MeshCore device if the connection drops.",
     "serial_port": "Path to the serial device connected to the Meshtastic radio.",
     "serial_baud": "Serial baud rate used when communicating with the radio.",
@@ -7158,6 +7171,8 @@ def build_system_prompt_for_sender(sender_id: Any) -> str:
         "- /mail — PIN-protected mesh mail system for async messaging between nodes\n"
         "- /log, /report — private logs and public reports\n"
         "- /wiki, /web — offline Wikipedia and web search\n"
+        "- /address <from> to <to> — offline turn-by-turn driving directions between any two addresses in the local corridor\n"
+        "- /near <fuel|food|store|pharmacy|hospital|lodging|atm|park|water> [address] — closest places of that type, from the user's GPS fix or a given address\n"
         "- 20+ games, alarms, timers, and more\n"
         "Just answer the user\u2019s question directly. If you do not know the answer, say so plainly. "
         "Keep replies under 200 characters when possible due to radio bandwidth."
@@ -7510,8 +7525,43 @@ try:
 except (ValueError, TypeError):
     MESHCORE_TCP_PORT = 4403
 MESHCORE_BLE_ADDRESS = config.get("meshcore_ble_address", "")
+MESHCORE_BLE_PIN = str(config.get("meshcore_ble_pin", "") or "")
 MESHCORE_AUTO_RECONNECT = bool(config.get("meshcore_auto_reconnect", True))
 MESHCORE_MANAGER: Optional["MeshCoreManager"] = None
+
+# ---------------------------------------------------------------------------
+# Offline geo (/address, /near)
+# ---------------------------------------------------------------------------
+GEO_ENABLED = bool(config.get("geo_enabled", True))
+GEO_DATA_FILE = str(config.get("geo_data_file", "data/geo/geo.pkl") or "data/geo/geo.pkl")
+GEO_MAX_CHARS = int(config.get("geo_max_chars", 320) or 320)
+GEO_STORE: Optional["GeoStore"] = None
+
+
+def _get_geo_store() -> Optional["GeoStore"]:
+    """Lazily load the offline map on first use.
+
+    Loading is deliberately deferred: the graph is only needed by two
+    commands, and a cold start should not pay for it.
+    """
+    global GEO_STORE
+    if not GEO_ENABLED:
+        return None
+    if GEO_STORE is not None and GEO_STORE.loaded:
+        return GEO_STORE
+    try:
+        store = GeoStore(GEO_DATA_FILE)
+    except Exception as exc:
+        dprint(f"geo store load failed: {exc}")
+        return None
+    if not store.loaded:
+        return None
+    GEO_STORE = store
+    clean_log(
+        f"Offline map ready: {store.node_count} nodes, {len(store.poi_cat)} places",
+        "🗺️", show_always=False,
+    )
+    return store
 
 AUTO_REFRESH_ENABLED = bool(config.get("auto_refresh_enabled", False))
 try:
@@ -8910,6 +8960,11 @@ COMMAND_ALIASES: Dict[str, Dict[str, Any]] = {
     "/notes": {"canonical": "/motd", "languages": ["en"]},
     "/resetchat": {"canonical": "/reset", "languages": ["en"]},
     "/forecast": {"canonical": "/weather", "languages": ["en"]},
+    "/directions": {"canonical": "/address", "languages": ["en"]},
+    "/route": {"canonical": "/address", "languages": ["en"]},
+    "/nav": {"canonical": "/address", "languages": ["en"]},
+    "/nearby": {"canonical": "/near", "languages": ["en"]},
+    "/closest": {"canonical": "/near", "languages": ["en"]},
     "/wx": {"canonical": "/weather", "languages": ["en"]},
     "/elpweather": {"canonical": "/weather", "languages": ["en"]},
     "/meshinfo": {"canonical": "/meshinfo", "languages": ["en"]},
@@ -8949,6 +9004,9 @@ COMMAND_SUMMARIES: Dict[str, str] = {
     "/telegram": "Shows Telegram bot setup instructions with bot info (admin only). Users can DM 'telegram <message>' to forward messages to admin.",
     "/hop": "Shows the current LoRa hop limit setting (admin only).",
     "/hops": "Sets the LoRa hop limit (0-7, admin only). Usage: /hops <0-7>",
+    "/path": "Shows the MeshCore route a node's messages take to reach you, and the route replies take back. Usage: /path <name or key>",
+    "/address": "Offline turn-by-turn directions between two addresses. Usage: /address <from> to <to>",
+    "/near": "Finds the closest places of a type to you or an address. Usage: /near <fuel|food|store|pharmacy|hospital|lodging|atm|park|water> [address]",
     "/unban": "Remove a user from the permanent ban list (admin only). Usage: /unban <shortname>",
     "/save": "Saves the latest DM or chat thread so you can recall it later. Usage: /save [name]",
     "/recall": "Reloads a previously saved conversation transcript. Usage: /recall [name]",
@@ -9071,6 +9129,9 @@ BUILTIN_COMMANDS = {
     "/test",
     "/nodes",
     "/node",
+    "/path",
+    "/address",
+    "/near",
     "/track",
     "/untrack",
     "/networks",
@@ -9603,7 +9664,7 @@ COMMAND_CATEGORY_DEFINITIONS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
         {
             "label": "Network & Nodes",
             "commands": [
-                "/nodes", "/node", "/networks", "/optout", "/optin",
+                "/nodes", "/node", "/path", "/address", "/near", "/networks", "/optout", "/optin",
             ],
         },
     ),
@@ -9624,6 +9685,15 @@ COMMAND_CATEGORY_DEFINITIONS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
                 "/stop", "/exit", "/reboot", "/update", "/hop", "/hops",
                 "/changeprompt", "/showprompt", "/printprompt", "/changemotd",
                 "/showmodel", "/selectmodel", "/telegram", "/unban",
+            ],
+        },
+    ),
+    (
+        "navigation",
+        {
+            "label": "Navigation",
+            "commands": [
+                "/address", "/near",
             ],
         },
     ),
@@ -15428,8 +15498,149 @@ Every coffee helps keep the mesh alive! 🚀"""
 
     return _cmd_reply(cmd, f"❌ No data available for '{target_shortname}'.")
 
+
+  elif cmd == "/path":
+    # Show the MeshCore route (repeater hops) the radio has cached for a node.
+    remainder = full_text[len("/path"):].strip()
+    mgr = globals().get("MESHCORE_MANAGER")
+    if mgr is None or not mgr.is_connected:
+      return _cmd_reply(cmd, "❌ /path needs a MeshCore radio connection.")
+    if not remainder:
+      return _cmd_reply(cmd, "Usage: /path <name or key>\n\nExample: /path ELP-Moon\n\nShows the repeater route MeshCore has cached for that node.")
+
+    # Use the whole argument: MeshCore names routinely contain spaces
+    # ("FEDC Repeater", "ELP-East-OuterHaven1211").
+    target = remainder
+    matches = mgr.find_contacts(target)
+    if not matches:
+      return _cmd_reply(cmd, f"❌ No MeshCore contact matching '{target}'.")
+    if len(matches) > 1:
+      names = ", ".join(sorted((c.get("adv_name") or "?") for c in matches[:8]))
+      return _cmd_reply(cmd, f"❓ '{target}' matches {len(matches)} contacts: {names}\n\nBe more specific.")
+
+    contact = matches[0]
+    contact_name = contact.get("adv_name") or contact.get("name") or "?"
+    route = mgr.get_route(contact.get("public_key", ""))
+    if route is None:
+      return _cmd_reply(cmd, f"❌ Could not read a route for '{contact_name}'.")
+
+    if route["flood"]:
+      # No cached route yet: ask the radio (advert path, then on-air discovery).
+      route = mgr.refresh_route(contact.get("public_key", ""), timeout=20.0) or route
+
+    lines = [f"🧭 Route: {contact_name} → MeshMaster"]
+    contacts = mgr.get_contacts()
+
+    def _labels(hops, hash_size):
+      """Resolve hop hashes to repeater names where one matches."""
+      out = []
+      for hop in hops:
+        label = hop
+        for c in contacts.values():
+          pk = (c.get("public_key") or "").lower()
+          if pk.startswith(hop.lower()):
+            label = f"{c.get('adv_name') or '?'} [{hop}]"
+            break
+        out.append(label)
+      return out
+
+    # Inbound first: this is literally the path that node's message took to
+    # reach us, which is what people mean by "the path it took".
+    in_hops = route.get("in_hops") or []
+    if in_hops:
+      lines.append(f"Path in: {len(in_hops)} hop{'s' if len(in_hops) != 1 else ''}"
+                   f" ({route['in_hash_size']}-byte hashes)")
+      lines.append(" → ".join(_labels(in_hops, route["in_hash_size"]) + ["MeshMaster"]))
+    elif route.get("observed_in_direct"):
+      lines.append("Path in: direct — the last message arrived with 0 hops.")
+    elif isinstance(route.get("observed_in_hops"), int):
+      n = route["observed_in_hops"]
+      lines.append(f"Path in: {n} hop{'s' if n != 1 else ''} (flooded) — from the last"
+                   " message that arrived; repeater IDs are not reported for flood traffic.")
+    elif not route["flood"]:
+      # A cached route with zero hops is a direct link, not a flood.
+      lines.append("Path in: direct — 0 hops, no repeaters in between.")
+    else:
+      lines.append("Path in: unknown — no packet from this node has arrived yet.")
+
+    lines.append("")
+    if route["flood"]:
+      lines.append("Path out: none cached — replies are flooded.")
+      lines.append("Send it a message once and retry /path.")
+    elif not route["hops"]:
+      lines.append("Path out: direct — 0 hops, no repeaters in between.")
+    else:
+      hops = route["hops"]
+      lines.append(f"Path out: {len(hops)} hop{'s' if len(hops) != 1 else ''}"
+                   f" ({route['hash_size']}-byte hashes)")
+      lines.append(" → ".join(["MeshMaster"] + _labels(hops, route["hash_size"])))
+    return _cmd_reply(cmd, "\n".join(lines))
+
+  elif cmd == "/address":
+    # Offline turn-by-turn directions between two addresses.
+    store = _get_geo_store()
+    if store is None:
+      return _cmd_reply(cmd, "❌ Offline maps not installed.\n\nRun: scripts/build_geo.py")
+
+    remainder = full_text[len("/address"):].strip()
+    if not remainder:
+      return _cmd_reply(cmd, "Usage: /address <from> to <to>\n\nExample: /address 1216 Olive Ave to 4601 Hastings Dr")
+
+    # Split on " to " so street names are otherwise preserved.
+    parts = re.split(r"\s+to\s+", remainder, flags=re.IGNORECASE)
+    if len(parts) < 2:
+      return _cmd_reply(cmd, "❓ Put 'to' between the two addresses.\n\nExample: /address 1216 Olive Ave to 4601 Hastings Dr")
+    origin, destination = parts[0].strip(), parts[-1].strip()
+
+    try:
+      result = store.route_between(origin, destination)
+    except Exception as exc:
+      dprint(f"/address error: {exc}")
+      return _cmd_reply(cmd, f"❌ Route failed: {exc}")
+    return _cmd_reply(cmd, GeoStore.format_directions(result, GEO_MAX_CHARS))
+
+  elif cmd == "/near":
+    # Closest places of a category to the sender's GPS fix (or a given address).
+    store = _get_geo_store()
+    if store is None:
+      return _cmd_reply(cmd, "❌ Offline maps not installed.\n\nRun: scripts/build_geo.py")
+
+    remainder = full_text[len("/near"):].strip()
+    cats = "|".join(sorted(set(POI_CATEGORIES.keys())))
+    if not remainder:
+      return _cmd_reply(cmd, f"Usage: /near <{cats}> [address]\n\nExamples:\n/near fuel\n/near food 1216 Olive Ave")
+
+    words = remainder.split()
+    category = words[0].lower()
+    rest = remainder[len(words[0]):].strip()
+
+    # Anchor: an explicit address if given, else the sender's GPS fix.
+    if rest:
+      anchor = store.geocode(rest)
+      if not anchor:
+        return _cmd_reply(cmd, f"❌ Could not find '{rest}'.")
+      anchor_label = anchor["label"]
+    else:
+      lat, lon, _ts, _prec, _dil = get_node_location(sender_id)
+      if lat is None or lon is None:
+        return _cmd_reply(cmd, "❌ No GPS fix for your node.\n\nAdd an address: /near fuel 1216 Olive Ave")
+      anchor = {"lat": lat, "lon": lon}
+      anchor_label = "your position"
+
+    hits = store.nearest_pois(anchor["lat"], anchor["lon"], category, limit=3)
+    if not hits:
+      return _cmd_reply(cmd, f"❌ No '{category}' found near {anchor_label}.\n\nTry: {cats}")
+
+    lines = [f"📍 {category.title()} near {anchor_label}"]
+    for hit in hits:
+      lines.append(f"{hit['name']} — {hit['meters'] / METERS_PER_MILE:.1f}mi")
+    return _cmd_reply(cmd, "\n".join(lines))
+
   elif cmd == "/track":
-    # Track a node - get notified when they send next heartbeat/message
+    # Track a node - get notified when they send next heartbeat/message (DM only)
+    if not is_direct:
+      return _cmd_reply(cmd, "❌ This command can only be used in a direct message.")
+
     remainder = full_text[len("/track"):].strip()
     if not remainder:
       return _cmd_reply(cmd, "Usage: /track <shortname>\n\nExample: /track snmo\n\nYou'll be notified when that node sends their next message or heartbeat.")
@@ -15511,8 +15722,11 @@ Every coffee helps keep the mesh alive! 🚀"""
     return _cmd_reply(cmd, "\n".join(confirmation))
 
   elif cmd == "/untrack":
-    # Stop tracking a node (or all nodes if no argument)
+    # Stop tracking a node (or all nodes if no argument) - DM only
     # IMPORTANT: This ONLY affects TRACKING_REQUESTS, never interface.nodes or NODE_FIRST_SEEN
+    if not is_direct:
+      return _cmd_reply(cmd, "❌ This command can only be used in a direct message.")
+
     remainder = full_text[len("/untrack"):].strip()
 
     if not remainder:
@@ -19353,9 +19567,15 @@ def on_meshcore_message(msg: dict) -> None:
                 pass  # forwarding disabled when telegram is off
             else:
                 _mc_meta = []
+                # 0xFF means the packet arrived direct (routed, no hop list);
+                # anything else is the flood hop count.
                 hops = msg.get("path_len")
-                if isinstance(hops, int):
-                    _mc_meta.append(f"{hops} hop{'s' if hops != 1 else ''}")
+                if msg.get("direct"):
+                    _mc_meta.append("direct")
+                elif isinstance(hops, int) and hops > 0:
+                    _mc_meta.append(f"{hops} hop{'s' if hops != 1 else ''} (flood)")
+                elif isinstance(hops, int):
+                    _mc_meta.append("flood")
                 snr = msg.get("snr")
                 if isinstance(snr, (int, float)):
                     _mc_meta.append(f"SNR {snr:.1f}")
@@ -36278,7 +36498,7 @@ def main():
         except Exception:
             pass
 
-    def _start_meshcore_manager(conn_type, sport, sbaud, thost, tport, baddr, auto_reconnect):
+    def _start_meshcore_manager(conn_type, sport, sbaud, thost, tport, baddr, auto_reconnect, bpin=""):
         """Helper: create, start and register the MeshCoreManager. Returns the manager or None."""
         def _meshcore_status_cb(status: str) -> None:
             clean_log(f"MeshCore: {status}", "📡", show_always=False)
@@ -36295,6 +36515,7 @@ def main():
                 tcp_host=thost,
                 tcp_port=tport,
                 ble_address=baddr,
+                ble_pin=bpin or MESHCORE_BLE_PIN,
                 auto_reconnect=auto_reconnect,
             )
             mgr.start()
@@ -36366,7 +36587,7 @@ def main():
                     baddr = MESHCORE_BLE_ADDRESS
                     conn_type = "ble"
 
-                mgr = _start_meshcore_manager(conn_type, sport, sbaud, thost, tport, baddr, MESHCORE_AUTO_RECONNECT)
+                mgr = _start_meshcore_manager(conn_type, sport, sbaud, thost, tport, baddr, MESHCORE_AUTO_RECONNECT, MESHCORE_BLE_PIN)
                 if mgr is None:
                     clean_log("MeshCore startup failed, retrying in 15s…", "⚠️", show_always=False)
                     time.sleep(15)
