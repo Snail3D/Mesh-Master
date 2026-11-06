@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.7.6] - 2026-11-06
+
+### Fixed
+- **Directions said "R" for the first step and "→" for every other one.**
+  The turn label was a hardcoded string; no bearing was ever computed. Each
+  step now carries a real compass bearing and the instruction is derived from
+  the change between steps: `Start on`, `Continue`, `Bear left/right`,
+  `Turn left/right`, `Make a U-turn`.
+- **Unnamed service roads printed as "Service".** They are now labelled
+  `Unnamed road`, and the name is dropped from directions entirely, so you get
+  `Turn left 0.1mi` instead of `Turn left Service 0.1mi`.
+
+## [2.7.5] - 2026-11-06
+
+### Fixed
+- **Accented names never matched.** `_norm()` stripped the accented character
+  instead of folding it, so `Ciudad Juárez` became `ciudad ju rez` and no query
+  could ever find it. Names are now NFKD-folded to ASCII, so `Juarez` and
+  `Juárez` both resolve. Requires rebuilding the map.
+
 ## [2.7.4] - 2026-11-06
 
 ### Added
@@ -14,10 +34,7 @@ All notable changes to this project will be documented in this file.
   "could not find" because only exact place matches were tried. Lookups now
   degrade: exact name, then progressively shorter suffixes, then the longest
   substring match.
-- **Accented names never matched.** `_norm()` stripped the accented character
-  instead of folding it, so `Ciudad Juárez` became `ciudad ju rez` and no query
-  could ever find it. Names are now NFKD-folded to ASCII, so `Juarez` and
-  `Juárez` both resolve. Requires rebuilding the map.
+
 
 ## [2.7.3] - 2026-11-06
 

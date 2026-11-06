@@ -162,10 +162,14 @@ def build(pbf_paths: List[str], bbox: Tuple[float, float, float, float]) -> dict
                 return
             self.kept += 1
 
-            # Prefer a real name; fall back to a road-class label rather than
-            # the raw OSM tag ("service" reads badly in directions).
-            name = (tags.get("name") or tags.get("ref")
-                    or hw.replace("_", " ").title())
+            # Prefer a real name. Unnamed service roads are driveways/parking
+            # aisles; labelling them "Service" is noise in directions, so they
+            # are merged into a single generic name the formatter can skip.
+            name = tags.get("name") or tags.get("ref")
+            if not name:
+                name = ("Unnamed road" if hw in ("service", "residential",
+                                                "unclassified", "living_street")
+                        else hw.replace("_", " ").title())
             oneway = tags.get("oneway") == "yes"
             ids = [node_id(lon, lat) for lon, lat in pts]
             sid = street_id(name)

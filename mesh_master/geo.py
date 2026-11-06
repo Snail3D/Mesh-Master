@@ -67,6 +67,28 @@ def haversine(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
     return 2 * EARTH_R * math.asin(math.sqrt(a))
 
 
+def _bearing(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
+    """Initial compass bearing from point 1 to point 2, in degrees (0 = north)."""
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dl = math.radians(lon2 - lon1)
+    y = math.sin(dl) * math.cos(p2)
+    x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+
+
+def _turn_instruction(delta: float) -> str:
+    """Map a bearing change to a driving instruction."""
+    d = (delta + 180.0) % 360.0 - 180.0   # normalise to -180..180
+    if abs(d) < 18:
+        return "Continue"
+    if abs(d) < 50:
+        return "Bear right" if d > 0 else "Bear left"
+    if abs(d) < 135:
+        return "Turn right" if d > 0 else "Turn left"
+    return "Make a U-turn"
+
+
 def _norm(text: str) -> str:
     """Normalize a street/place name for matching.
 
@@ -447,10 +469,15 @@ class GeoStore:
         for a, b, sid in segments:
             name = self.streets[sid] if 0 <= sid < len(self.streets) else "road"
             dist = haversine(lons[a], lats[a], lons[b], lats[b])
+            bearing = _bearing(lons[a], lats[a], lons[b], lats[b])
             if steps and steps[-1]["street"] == name:
                 steps[-1]["meters"] += dist
+                # Keep the entry bearing (where you joined the road); the exit
+                # bearing is what the next turn is measured against.
+                steps[-1]["exit_bearing"] = bearing
             else:
-                steps.append({"street": name, "meters": dist})
+                steps.append({"street": name, "meters": dist,
+                              "bearing": bearing, "exit_bearing": bearing})
         return {
             "meters": g[goal],
             "steps": steps,
@@ -567,15 +594,24 @@ class GeoStore:
             header += " (approx end)"
 
         lines = [header]
-        prev_bearing = None
+        prev_exit = None   # bearing at the end of the previous step
         for step in result["steps"]:
             if step["meters"] < 80:  # below ~0.05mi a turn is noise
                 continue
             name = step["street"]
             dist = step["meters"] / METERS_PER_MILE
-            turn = "R" if prev_bearing is None else "→"
-            lines.append(f"{turn} {name} {dist:.1f}mi")
-            prev_bearing = turn
+            unnamed = name.lower().startswith("unnamed")
+            if prev_exit is None:
+                turn = "Head" if unnamed else "Start on"
+            else:
+                entry = step.get("bearing", prev_exit)
+                turn = _turn_instruction(entry - prev_exit)
+            if unnamed:
+                # "Turn left Unnamed road" reads badly; drop the name.
+                lines.append(f"{turn} {dist:.1f}mi")
+            else:
+                lines.append(f"{turn} {name} {dist:.1f}mi")
+            prev_exit = step.get("exit_bearing", step.get("bearing", prev_exit))
             if len("\n".join(lines)) > max_chars - 40:
                 lines.append("…(truncated)")
                 break

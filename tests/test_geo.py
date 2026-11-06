@@ -180,3 +180,39 @@ def test_accented_place_is_findable(tmp_path):
     store.places[_norm("Ciudad Juárez")] = 4
     assert store.geocode("Ciudad Juarez")["node"] == 4
     assert store.geocode("ciudad juárez")["node"] == 4
+
+
+def test_bearing_cardinal_directions():
+    from mesh_master.geo import _bearing
+    # El Paso: going north increases latitude, east increases longitude.
+    assert _bearing(-106.48, 31.70, -106.48, 31.80) % 360 < 1       # north
+    assert 80 < _bearing(-106.48, 31.75, -106.38, 31.75) < 100      # east
+    assert 170 < _bearing(-106.48, 31.80, -106.48, 31.70) < 190     # south
+    assert 260 < _bearing(-106.38, 31.75, -106.48, 31.75) < 280     # west
+
+
+def test_turn_instruction_thresholds():
+    from mesh_master.geo import _turn_instruction
+    assert _turn_instruction(5) == "Continue"
+    assert _turn_instruction(-10) == "Continue"
+    assert _turn_instruction(30) == "Bear right"
+    assert _turn_instruction(-30) == "Bear left"
+    assert _turn_instruction(90) == "Turn right"
+    assert _turn_instruction(-90) == "Turn left"
+    assert _turn_instruction(175) == "Make a U-turn"
+    # Wrap-around: 350 degrees left is really a 10 degree right.
+    assert _turn_instruction(-350) == "Continue"
+
+
+def test_directions_start_with_start_not_R(tmp_path):
+    store = _store(tmp_path)
+    text = GeoStore.format_directions(store.route(0, 4), 400)
+    assert "R " not in text
+    assert "Start on" in text or "Head" in text
+
+
+def test_directions_include_real_turns(tmp_path):
+    store = _store(tmp_path)
+    text = GeoStore.format_directions(store.route(0, 4), 400)
+    assert any(word in text for word in ("Turn left", "Turn right",
+                                         "Bear left", "Bear right"))

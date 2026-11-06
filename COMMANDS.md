@@ -965,13 +965,18 @@ Controls max message retransmissions across mesh.
 **Example:**
 ```
 /address 1216 Olive Ave to 4601 Hastings Dr
-/address Las Cruces to Albuquerque
+/address me to ELP-Moon
+/address downtown el paso to ciudad juarez
 ```
 Runs entirely offline from OpenStreetMap data built by `scripts/build_geo.py`.
-Replies are compact and LoRa-sized: total distance, ETA, then each street leg.
-House numbers are matched exactly when known, otherwise interpolated between the
-nearest known numbers on that street, and the reply marks the result as
-approximate. Requires the offline map to be installed.
+Replies are compact and LoRa-sized: total distance, ETA, then each leg with a
+real turn instruction (`Start on`, `Turn left`, `Bear right`, `Continue`).
+
+Either end may be an address, a mesh node name, or `me` for your own GPS
+position — so radio-to-radio directions work. House numbers are matched exactly
+when known, otherwise interpolated between the nearest known numbers on that
+street, and the reply marks the result as approximate. Requires the offline map
+to be installed.
 
 ---
 
