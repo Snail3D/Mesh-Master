@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import pickle
+import unicodedata
 import re
 import threading
 import time
@@ -67,8 +68,13 @@ def haversine(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
 
 
 def _norm(text: str) -> str:
-    """Normalize a street/place name for matching."""
-    s = (text or "").lower().strip()
+    """Normalize a street/place name for matching.
+
+    Accents are folded to ASCII first, otherwise "Ciudad Juárez" became
+    "ciudad ju rez" and could never match a query typed without accents.
+    """
+    s = unicodedata.normalize("NFKD", (text or ""))
+    s = s.encode("ascii", "ignore").decode("ascii").lower().strip()
     s = re.sub(r"\b(street|st)\.?\b", "street", s)
     s = re.sub(r"\b(avenue|ave)\.?\b", "avenue", s)
     s = re.sub(r"\b(boulevard|blvd)\.?\b", "boulevard", s)

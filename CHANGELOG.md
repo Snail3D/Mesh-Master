@@ -14,6 +14,10 @@ All notable changes to this project will be documented in this file.
   "could not find" because only exact place matches were tried. Lookups now
   degrade: exact name, then progressively shorter suffixes, then the longest
   substring match.
+- **Accented names never matched.** `_norm()` stripped the accented character
+  instead of folding it, so `Ciudad Juárez` became `ciudad ju rez` and no query
+  could ever find it. Names are now NFKD-folded to ASCII, so `Juarez` and
+  `Juárez` both resolve. Requires rebuilding the map.
 
 ## [2.7.3] - 2026-11-06
 

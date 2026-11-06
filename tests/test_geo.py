@@ -167,3 +167,16 @@ def test_unknown_place_returns_none(tmp_path):
     store = _store(tmp_path)
     store.places["el paso"] = 4
     assert store.geocode("atlantis") is None
+
+
+def test_accents_fold_to_ascii():
+    """'Ciudad Juárez' must normalize to 'ciudad juarez', not 'ciudad ju rez'."""
+    assert _norm("Ciudad Juárez") == "ciudad juarez"
+    assert _norm("Ciudad Juarez") == "ciudad juarez"
+
+
+def test_accented_place_is_findable(tmp_path):
+    store = _store(tmp_path)
+    store.places[_norm("Ciudad Juárez")] = 4
+    assert store.geocode("Ciudad Juarez")["node"] == 4
+    assert store.geocode("ciudad juárez")["node"] == 4

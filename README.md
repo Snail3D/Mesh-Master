@@ -296,10 +296,13 @@ Mexico is a single national extract on Geofabrik (no per-state files), so any
 region that includes Mexico downloads ~618 MB. Edit `SOURCES` / `REGIONS` in
 the script to add areas.
 
-| Output | Size (corridor) |
-|--------|-----------------|
-| `data/geo/geo.pkl` — graph + addresses + POIs | tens of MB |
-| Raw `.osm.pbf` extracts (only needed to rebuild) | ~825 MB |
+| Region | `geo.pkl` | Build time | RAM at load | Route speed |
+|---|---|---|---|---|
+| `corridor` (TX+NM+Mexico, clipped) | ~70 MB | ~8 min | ~100 MB | 30–150 ms |
+| `tx-nm` (all of Texas + New Mexico) | **1.07 GB** | ~14 min | **~2.2 GB** | 0.3–10 s |
+
+Raw `.osm.pbf` extracts are only needed to rebuild: TX 693 MB, NM 130 MB,
+Mexico 619 MB. Delete them after building if space is tight.
 
 You can delete the `.pbf` files after building; only `geo.pkl` is read at
 runtime. Keep `data/geo/` out of git — it is large and machine-specific.
