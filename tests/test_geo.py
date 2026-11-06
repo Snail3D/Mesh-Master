@@ -96,3 +96,40 @@ def test_near_matches_category_aliases(tmp_path):
 
 def test_missing_file_is_not_loaded(tmp_path):
     assert GeoStore(str(tmp_path / "nope.pkl")).loaded is False
+
+
+def test_street_with_no_house_numbers_still_resolves(tmp_path):
+    """A named road with zero address points must not be "not found"."""
+    store = _store(tmp_path)
+    # "Piedras Street" exists as street id 2 on the graph but has no addr entry.
+    hit = store.geocode("Piedras Street")
+    assert hit is not None
+    assert hit["match"] == "street"
+
+
+def test_house_number_on_unnumbered_street_falls_back_to_street(tmp_path):
+    store = _store(tmp_path)
+    hit = store.geocode("3220 Piedras Street")
+    assert hit is not None
+    assert hit["match"] == "street"
+    assert "3220" in hit["label"]
+
+
+def test_zip_and_state_suffixes_are_ignored(tmp_path):
+    store = _store(tmp_path)
+    assert store.geocode("1216 Olive Avenue 79938")["match"] == "exact"
+    assert store.geocode("1216 Olive Avenue, TX")["match"] == "exact"
+
+
+def test_partial_street_name_matches(tmp_path):
+    store = _store(tmp_path)
+    hit = store.geocode("Piedras")
+    assert hit is not None and hit["match"] == "street"
+
+
+def test_approximate_matches_are_flagged_in_directions(tmp_path):
+    store = _store(tmp_path)
+    result = store.route_between("1216 Olive Avenue", "Piedras Street")
+    assert result.get("error") is None
+    text = GeoStore.format_directions(result, 320)
+    assert "approx end" in text

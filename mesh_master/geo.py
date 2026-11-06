@@ -97,6 +97,10 @@ class GeoStore:
         # Spatial index for snapping coordinates to the graph; built on demand.
         self._grid: Optional[Dict[Tuple[int, int], List[int]]] = None
         self._grid_cell: float = 0.02
+        # normalized street name -> graph node ids, built on demand. Needed
+        # because many streets have no address points at all, and those still
+        # have to be findable ("Bell Point Drive" exists but has no numbers).
+        self._street_nodes: Optional[Dict[str, List[int]]] = None
 
         # Graph (CSR layout: neighbour slice for node i is off[i]:off[i+1])
         self.lats: array = array("d")
@@ -232,6 +236,11 @@ class GeoStore:
             return {"lat": lat, "lon": lon, "label": f"{lat:.5f},{lon:.5f}",
                     "match": "coords"}
 
+        # Drop trailing ZIP codes and state abbreviations that people type out
+        # of habit ("3220 Bell Point Dr 79938", "..., TX").
+        q = re.sub(r"[,\s]+\b\d{5}(?:-\d{4})?\b\s*$", "", q).strip()
+        q = re.sub(r"[,\s]+\b[A-Z]{2}\b\s*$", "", q).strip()
+
         # Housenumber + street.
         m = re.match(r"^\s*(\d+)\s+(.+)$", q)
         if m:
@@ -254,63 +263,96 @@ class GeoStore:
             return hit
         return None
 
-    def _lookup_number(self, street: str, number: int) -> Optional[Dict[str, Any]]:
-        pts = self.addr.get(street)
-        if not pts:
-            # Try a suffix/prefix match ("olive" -> "olive avenue").
-            for key in self.addr:
-                if key.startswith(street) or street.startswith(key):
-                    pts = self.addr[key]
-                    street = key
-                    break
-        if not pts:
-            return None
+    def _build_street_nodes(self) -> Dict[str, List[int]]:
+        """Map normalized street name -> graph nodes, built once.
 
-        pts = sorted(pts)
-        exact = [p for p in pts if p[0] == number]
-        if exact:
-            node = exact[0][1]
+        Many streets carry no address points at all, so the address index alone
+        cannot find them. This index comes from the road graph itself.
+        """
+        if self._street_nodes is not None:
+            return self._street_nodes
+        with self._lock:
+            if self._street_nodes is not None:
+                return self._street_nodes
+            index: Dict[str, List[int]] = {}
+            for node in range(len(self.lats)):
+                for p in range(self.off[node], self.off[node + 1]):
+                    sid = self.enm[p]
+                    if 0 <= sid < len(self.streets):
+                        index.setdefault(_norm(self.streets[sid]), []).append(node)
+            self._street_nodes = index
+            return index
+
+    def _find_street_key(self, street: str) -> Optional[str]:
+        """Resolve typed text to the best matching indexed street name."""
+        sources = (self.addr, self._build_street_nodes())
+        for source in sources:
+            if street in source:
+                return street
+        for source in sources:
+            for key in source:
+                if key.startswith(street) or street.startswith(key):
+                    return key
+        for source in sources:
+            for key in source:
+                if street in key:
+                    return key
+        return None
+
+    def _lookup_number(self, street: str, number: int) -> Optional[Dict[str, Any]]:
+        key = self._find_street_key(street)
+        pts = sorted(self.addr.get(key) or []) if key else []
+
+        if pts:
+            exact = [p for p in pts if p[0] == number]
+            if exact:
+                node = exact[0][1]
+                return {"lat": self.lats[node], "lon": self.lons[node],
+                        "label": f"{number} {key.title()}", "match": "exact",
+                        "node": node}
+
+            lower = [p for p in pts if p[0] < number]
+            upper = [p for p in pts if p[0] > number]
+            if lower and upper:
+                lo, hi = lower[-1], upper[0]
+                span = hi[0] - lo[0]
+                t = (number - lo[0]) / span if span else 0.0
+                la = self.lats[lo[1]] + t * (self.lats[hi[1]] - self.lats[lo[1]])
+                lo2 = self.lons[lo[1]] + t * (self.lons[hi[1]] - self.lons[lo[1]])
+                node = self._snap(lo2, la)
+                if node is not None:
+                    return {"lat": self.lats[node], "lon": self.lons[node],
+                            "label": f"{number} {key.title()}",
+                            "match": "interpolated", "node": node}
+
+            anchor = lower[-1] if lower else pts[0]
+            node = anchor[1]
             return {"lat": self.lats[node], "lon": self.lons[node],
-                    "label": f"{number} {street.title()}", "match": "exact",
+                    "label": f"{number} {key.title()}", "match": "approximate",
                     "node": node}
 
-        lower = [p for p in pts if p[0] < number]
-        upper = [p for p in pts if p[0] > number]
-        if lower and upper:
-            lo, hi = lower[-1], upper[0]
-            span = hi[0] - lo[0]
-            t = (number - lo[0]) / span if span else 0.0
-            la = self.lats[lo[1]] + t * (self.lats[hi[1]] - self.lats[lo[1]])
-            lo2 = self.lons[lo[1]] + t * (self.lons[hi[1]] - self.lons[lo[1]])
-            node = self._snap(lo2, la)
-            if node is None:
-                return None
-            return {"lat": self.lats[node], "lon": self.lons[node],
-                    "label": f"{number} {street.title()}",
-                    "match": "interpolated", "node": node}
+        # Street is on the map but has no house numbers: use the street.
+        return self._lookup_street(key or street, number=number)
 
-        # Off the end of the known range: clamp to the nearest known number.
-        anchor = (lower[-1] if lower else pts[0])
-        node = anchor[1]
-        return {"lat": self.lats[node], "lon": self.lons[node],
-                "label": f"{number} {street.title()}", "match": "approximate",
-                "node": node}
-
-    def _lookup_street(self, street: str) -> Optional[Dict[str, Any]]:
-        key = street
-        if key not in self.addr:
-            for cand in self.addr:
-                if cand.startswith(key) or key in cand:
-                    key = cand
-                    break
-            else:
-                return None
-        pts = self.addr.get(key) or []
-        if not pts:
+    def _lookup_street(self, street: str,
+                       number: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        key = self._find_street_key(street)
+        if not key:
             return None
-        node = pts[len(pts) // 2][1]
+
+        pts = self.addr.get(key) or []
+        if pts:
+            node = sorted(pts)[len(pts) // 2][1]
+        else:
+            nodes = self._build_street_nodes().get(key) or []
+            if not nodes:
+                return None
+            node = nodes[len(nodes) // 2]
+
+        label = key.title()
         return {"lat": self.lats[node], "lon": self.lons[node],
-                "label": key.title(), "match": "street"}
+                "label": f"{number} {label}" if number else label,
+                "match": "street", "node": node}
 
     # ------------------------------------------------------------------
     # Routing
@@ -453,9 +495,13 @@ class GeoStore:
         else:
             eta = f"~{minutes}min"
         header = f"🧭 {miles:.1f}mi {eta}"
-        if result.get("from", {}).get("match") in ("interpolated", "approximate"):
+        # "street" means the road exists but has no house numbers, so the
+        # position is the middle of that street — say so rather than implying
+        # an exact door.
+        approx = ("interpolated", "approximate", "street")
+        if result.get("from", {}).get("match") in approx:
             header += " (approx start)"
-        if result.get("to", {}).get("match") in ("interpolated", "approximate"):
+        if result.get("to", {}).get("match") in approx:
             header += " (approx end)"
 
         lines = [header]

@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.7.1] - 2026-11-06
+
+### Fixed
+- **`/address` and `/near` reported "could not find" for valid streets.** The
+  lookup only searched the address index, so a road that exists on the map but
+  carries no house numbers in OpenStreetMap (e.g. `Bell Point Drive` in El
+  Paso) was treated as unknown. A street→nodes index is now built from the road
+  graph itself and used as a fallback, resolving the street midpoint.
+- **Trailing ZIP codes and state abbreviations broke matching.**
+  `3220 Bell Point Dr 79938` and `..., TX` now resolve; the suffix is stripped
+  before parsing.
+- Street-level matches are flagged `(approx start)` / `(approx end)` in
+  directions, since the position is the middle of the road rather than a door.
+
 ## [2.7.0] - 2026-11-06
 
 ### Added
