@@ -443,6 +443,30 @@ class GeoStore:
         routed["to"] = b
         return routed
 
+    def route_points(self, origin: Tuple[float, float],
+                     destination: Tuple[float, float],
+                     origin_label: str = "origin",
+                     destination_label: str = "destination") -> Dict[str, Any]:
+        """Route between two raw (lat, lon) points.
+
+        Used for radio-to-radio directions, where both ends come from GPS
+        adverts rather than typed addresses.
+        """
+        o_lat, o_lon = origin
+        d_lat, d_lon = destination
+        na = self._snap(o_lon, o_lat)
+        nb = self._snap(d_lon, d_lat)
+        if na is None or nb is None:
+            return {"error": "no road near one of those positions"}
+        routed = self.route(na, nb)
+        if not routed:
+            return {"error": "no road route between those positions"}
+        routed["from"] = {"lat": o_lat, "lon": o_lon, "label": origin_label,
+                          "match": "gps"}
+        routed["to"] = {"lat": d_lat, "lon": d_lon, "label": destination_label,
+                        "match": "gps"}
+        return routed
+
     # ------------------------------------------------------------------
     # Points of interest
     # ------------------------------------------------------------------

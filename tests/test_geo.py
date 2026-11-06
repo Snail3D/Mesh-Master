@@ -133,3 +133,21 @@ def test_approximate_matches_are_flagged_in_directions(tmp_path):
     assert result.get("error") is None
     text = GeoStore.format_directions(result, 320)
     assert "approx end" in text
+
+
+def test_route_points_uses_raw_coordinates(tmp_path):
+    """Radio-to-radio: both ends come from GPS, not the address index."""
+    store = _store(tmp_path)
+    result = store.route_points((31.7600, -106.4900), (31.8000, -106.4850),
+                                "me", "Peer")
+    assert result.get("error") is None
+    assert result["from"]["label"] == "me"
+    assert result["from"]["match"] == "gps"
+    assert result["to"]["label"] == "Peer"
+    assert result["meters"] > 0
+
+
+def test_route_points_rejects_offmap_coordinates(tmp_path):
+    store = _store(tmp_path)
+    result = store.route_points((0.0, 0.0), (31.8, -106.48))
+    assert "error" in result

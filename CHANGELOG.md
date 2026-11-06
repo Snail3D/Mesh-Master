@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.7.3] - 2026-11-06
+
+### Added
+- **Radio-to-radio directions.** `/address` accepts mesh node names and `me`:
+  `/address me to ELP-Moon`, `/address ELP-Moon to Anubis Room`. Both ends are
+  resolved from GPS adverts, so no street address is needed at either end.
+  `/near <category> <node>` works the same way.
+- **GPS works on MeshCore.** `get_node_location()` only read Meshtastic's
+  `interface.nodes`; MeshCore contacts carry `adv_lat`/`adv_lon` instead. Both
+  protocols now resolve, and `0.0/0.0` is treated as "no position" rather than
+  the Gulf of Guinea.
+- `get_node_id_from_shortname()` resolves MeshCore contacts, so node names work
+  in `/address`, `/near` and anywhere else that takes a shortname.
+- The AI prompt documents node-name and `me` endpoints.
+
 ## [2.7.2] - 2026-11-06
 
 ### Added

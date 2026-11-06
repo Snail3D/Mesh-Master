@@ -7178,7 +7178,11 @@ def build_system_prompt_for_sender(sender_id: Any) -> str:
         "If the user asks for directions, a route, or nearby places, do NOT invent "
         "distances or street names. Instead reply with exactly one line:\n"
         "  CMD: /address <from> to <to>\n"
-        "  CMD: /near <category> [address]\n"
+        "  CMD: /near <category> [place]\n"
+        "Both ends of /address accept an address, a mesh node name, or "
+        "'me' for the user's own GPS position — so radio-to-radio directions "
+        "work (e.g. /address me to ELP-Moon). If the user asks how far another "
+        "node is, use their own position as the origin unless they say otherwise.\n"
         "The system runs that command and hands you the real output, then you answer "
         "the user from it. Only one CMD: line per reply, and only when the data is "
         "actually needed — never for greetings or opinions.\n"
@@ -7570,6 +7574,41 @@ def _get_geo_store() -> Optional["GeoStore"]:
         "🗺️", show_always=False,
     )
     return store
+
+
+_SELF_WORDS = {"me", "here", "my node", "my position", "myself", "my location"}
+
+
+def _resolve_place_to_point(raw: str, sender_id) -> Optional[Dict[str, Any]]:
+    """Resolve one end of a route to a coordinate.
+
+    Order matters: an explicit self-reference ("me") is unambiguous, then a
+    known node name (radio-to-radio directions), then a street address. Node
+    names win over addresses because a caller writing "ELP-Moon" means the
+    radio, not a street that happens to share the name.
+    """
+    text = (raw or "").strip()
+    if not text:
+        return None
+
+    if text.lower() in _SELF_WORDS:
+        lat, lon, _ts, _prec, _dil = get_node_location(sender_id)
+        if lat is None or lon is None:
+            return None
+        return {"coords": (lat, lon), "label": "you", "query": text}
+
+    # A node on the mesh (Meshtastic or MeshCore), by shortname.
+    try:
+        node_id = get_node_id_from_shortname(text)
+    except Exception:
+        node_id = None
+    if node_id:
+        lat, lon, _ts, _prec, _dil = get_node_location(node_id)
+        if lat is not None and lon is not None:
+            return {"coords": (lat, lon), "label": text, "query": text}
+
+    # Fall back to an address / place name handled by the geo store.
+    return {"coords": None, "label": text, "query": text}
 
 AUTO_REFRESH_ENABLED = bool(config.get("auto_refresh_enabled", False))
 try:
@@ -11102,6 +11141,12 @@ def stop_response_worker():
 # Location Lookup Function
 # -----------------------------
 def get_node_location(node_id):
+    """Return (lat, lon, timestamp, precision, dilution) for a node.
+
+    Meshtastic nodes expose a `position` dict; MeshCore contacts carry
+    `adv_lat`/`adv_lon` from their advert instead. Both are checked so callers
+    do not need to know which protocol is active.
+    """
     if interface and hasattr(interface, "nodes") and node_id in (interface.nodes or {}):
         pos = (interface.nodes.get(node_id) or {}).get("position", {})
         lat = pos.get("latitude")
@@ -11119,7 +11164,27 @@ def get_node_location(node_id):
             or pos.get("hdop")
             or pos.get("vdop")
         )
-        return lat, lon, tstamp, precision, dilution
+        if lat is not None and lon is not None:
+            return lat, lon, tstamp, precision, dilution
+
+    # MeshCore: the contact record carries the last advertised position.
+    mgr = globals().get("MESHCORE_MANAGER")
+    if mgr is not None and getattr(mgr, "is_connected", False):
+        key = str(node_id or "")
+        if key.startswith("mc_"):
+            key = key[3:]
+        if key:
+            try:
+                contact = mgr.get_contact_by_prefix(key)
+            except Exception:
+                contact = None
+            if contact:
+                lat = contact.get("adv_lat")
+                lon = contact.get("adv_lon")
+                # 0.0/0.0 is MeshCore's "position not set" value, not the
+                # Gulf of Guinea.
+                if lat and lon and not (abs(lat) < 1e-6 and abs(lon) < 1e-6):
+                    return lat, lon, contact.get("last_advert"), None, None
     return None, None, None, None, None
 
 
@@ -12932,6 +12997,19 @@ def get_node_id_from_shortname(shortname):
                 # Cache it for next time
                 update_shortname_cache(node_id, node_short)
                 return str(node_id)
+
+    # MeshCore contacts are keyed by pubkey, not node id; resolve them too so
+    # /address and /near accept node names on a MeshCore radio.
+    mgr = globals().get("MESHCORE_MANAGER")
+    if mgr is not None and getattr(mgr, "is_connected", False):
+        try:
+            for contact in mgr.get_contacts().values():
+                name = (contact.get("adv_name") or "").strip()
+                if name and name.lower() == shortname.lower():
+                    return f"mc_{contact.get('public_key', '')[:12]}"
+        except Exception:
+            pass
+
 
     return None
 
@@ -15701,23 +15779,41 @@ Every coffee helps keep the mesh alive! 🚀"""
     return _cmd_reply(cmd, "\n".join(lines))
 
   elif cmd == "/address":
-    # Offline turn-by-turn directions between two addresses.
+    # Directions between addresses, node names, or "me"/"here" (GPS).
     store = _get_geo_store()
     if store is None:
       return _cmd_reply(cmd, "❌ Offline maps not installed.\n\nRun: scripts/build_geo.py")
 
     remainder = full_text[len("/address"):].strip()
     if not remainder:
-      return _cmd_reply(cmd, "Usage: /address <from> to <to>\n\nExample: /address 1216 Olive Ave to 4601 Hastings Dr")
+      return _cmd_reply(cmd, "Usage: /address <from> to <to>\n\nExamples:\n/address 1216 Olive Ave to 4601 Hastings Dr\n/address me to ELP-Moon\n/address my node to Anubis Room")
 
     # Split on " to " so street names are otherwise preserved.
     parts = re.split(r"\s+to\s+", remainder, flags=re.IGNORECASE)
     if len(parts) < 2:
-      return _cmd_reply(cmd, "❓ Put 'to' between the two addresses.\n\nExample: /address 1216 Olive Ave to 4601 Hastings Dr")
+      return _cmd_reply(cmd, "❓ Put 'to' between the two places.\n\nExample: /address me to ELP-Moon")
     origin, destination = parts[0].strip(), parts[-1].strip()
 
+    # Resolve each end: "me"/"here" -> sender's GPS, otherwise try a node name
+    # first (radio-to-radio) and fall back to an address.
+    resolved = []
+    for label, raw in (("start", origin), ("end", destination)):
+      point = _resolve_place_to_point(raw, sender_id)
+      if point is None:
+        hint = ""
+        if raw.lower() in ("me", "here", "my node"):
+          hint = " (no GPS fix for your node yet)"
+        return _cmd_reply(cmd, f"❌ Could not find '{raw}'{hint}.")
+      resolved.append(point)
+
     try:
-      result = store.route_between(origin, destination)
+      if all(p.get("coords") for p in resolved):
+        result = store.route_points(
+          resolved[0]["coords"], resolved[1]["coords"],
+          resolved[0]["label"], resolved[1]["label"],
+        )
+      else:
+        result = store.route_between(resolved[0]["query"], resolved[1]["query"])
     except Exception as exc:
       dprint(f"/address error: {exc}")
       return _cmd_reply(cmd, f"❌ Route failed: {exc}")
@@ -15738,16 +15834,21 @@ Every coffee helps keep the mesh alive! 🚀"""
     category = words[0].lower()
     rest = remainder[len(words[0]):].strip()
 
-    # Anchor: an explicit address if given, else the sender's GPS fix.
+    # Anchor: an explicit address/node if given, else the sender's GPS fix.
     if rest:
-      anchor = store.geocode(rest)
-      if not anchor:
-        return _cmd_reply(cmd, f"❌ Could not find '{rest}'.")
-      anchor_label = anchor["label"]
+      point = _resolve_place_to_point(rest, sender_id)
+      if point and point.get("coords"):
+        anchor = {"lat": point["coords"][0], "lon": point["coords"][1]}
+        anchor_label = point["label"]
+      else:
+        anchor = store.geocode(rest)
+        if not anchor:
+          return _cmd_reply(cmd, f"❌ Could not find '{rest}'.")
+        anchor_label = anchor["label"]
     else:
       lat, lon, _ts, _prec, _dil = get_node_location(sender_id)
       if lat is None or lon is None:
-        return _cmd_reply(cmd, "❌ No GPS fix for your node.\n\nAdd an address: /near fuel 1216 Olive Ave")
+        return _cmd_reply(cmd, "❌ No GPS fix for your node.\n\nAdd a place: /near fuel 1216 Olive Ave")
       anchor = {"lat": lat, "lon": lon}
       anchor_label = "your position"
 
