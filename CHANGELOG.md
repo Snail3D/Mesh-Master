@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.7.2] - 2026-11-06
+
+### Added
+- **The AI can run commands itself.** Previously the model could only describe
+  its capabilities; it can now actually execute them. When a request needs data
+  it cannot know (directions, nearby places), it replies with a single
+  `CMD: /command ...` line, the host runs that command, and the model answers
+  from the real output.
+  - Works on every provider (Ollama, Groq, OpenAI-compatible) because it is a
+    text protocol rather than provider-specific tool calling.
+  - Bounded to one follow-up command so a confused model cannot loop.
+  - Commands the AI issues bypass the onboarding tour, which previously
+    swallowed them and returned the welcome message instead of data.
+
 ## [2.7.1] - 2026-11-06
 
 ### Fixed

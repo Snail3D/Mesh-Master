@@ -6,7 +6,7 @@
   <img src="https://ytcards.demolab.com/?id=X034-Q5VDd8&title=&lang=en&timestamp=&background_color=%230d1117&title_color=%23ffffff&stats_color=%23dedede&max_title_lines=1&width=480&border_radius=5&duration=" alt="Watch the video">
 </a>
 
-### v2.7.1 — Off-Grid AI Operations Suite
+### v2.7.2 — Off-Grid AI Operations Suite
 
 **MESH MASTER** is a resilient copilot for Meshtastic and MeshCore LoRa mesh networks. It remembers conversations, relays messages across networks, handles async messaging, runs games, and maintains operations even when internet is unavailable.
 
@@ -16,8 +16,10 @@
 
 ---
 
-## 🆕 What's New in v2.7.1
+## 🆕 What's New in v2.7.2
 
+- **AI Runs Commands** — The assistant executes `/address`, `/near` and other
+  commands itself, then answers from the real output.
 - **Offline Maps (`/address`, `/near`)** — Turn-by-turn directions between any
   two addresses and nearest-place lookup, entirely offline. Built from
   OpenStreetMap extracts with `scripts/build_geo.py`.
@@ -160,6 +162,32 @@ no route cached, `/path` asks for the advert path and runs an on-air path
 discovery; until a route is learned the reply says the node is flooded. Send it
 one message and re-run `/path`. Names with spaces work, and matches are ranked
 exact-name → public-key prefix → substring.
+
+### Letting the AI run commands
+
+The model has no function-calling, so it uses a one-line text directive. When a
+request needs data it cannot know, it answers with:
+
+```
+CMD: /address 1216 Olive Ave to 4601 Hastings Dr
+```
+
+Mesh Master runs that command, feeds the real output back to the model, and the
+model replies with a natural answer. Bounded to one follow-up command so it
+cannot loop, and it works identically on Ollama, Groq and any OpenAI-compatible
+endpoint — no provider-specific tool schema involved.
+
+So this just works over the mesh:
+
+```
+you: how far is it to drive from 1216 Olive Ave to 4601 Hastings Dr?
+bot: 3.8 mi, about 8 min. Head out on Olive Ave, then north via Cotton,
+     Bassett, Piedras, Raynor, San Marcial, Pershing, Trowbridge...
+```
+
+To add another command to the model's reach, list it in the capabilities block
+of `build_system_prompt_for_sender()` in `mesh-master.py`. No plumbing needed —
+any `/command` can be executed this way.
 
 ### macOS BLE Connection (LaunchAgent required)
 

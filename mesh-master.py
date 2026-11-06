@@ -7174,6 +7174,14 @@ def build_system_prompt_for_sender(sender_id: Any) -> str:
         "- /address <from> to <to> — offline turn-by-turn driving directions between any two addresses in the local corridor\n"
         "- /near <fuel|food|store|pharmacy|hospital|lodging|atm|park|water> [address] — closest places of that type, from the user's GPS fix or a given address\n"
         "- 20+ games, alarms, timers, and more\n"
+        "RUNNING A COMMAND YOURSELF (do not guess data you can look up):\n"
+        "If the user asks for directions, a route, or nearby places, do NOT invent "
+        "distances or street names. Instead reply with exactly one line:\n"
+        "  CMD: /address <from> to <to>\n"
+        "  CMD: /near <category> [address]\n"
+        "The system runs that command and hands you the real output, then you answer "
+        "the user from it. Only one CMD: line per reply, and only when the data is "
+        "actually needed — never for greetings or opinions.\n"
         "Just answer the user\u2019s question directly. If you do not know the answer, say so plainly. "
         "Keep replies under 200 characters when possible due to radio bandwidth."
     )
@@ -15068,7 +15076,123 @@ def get_ai_response(prompt, sender_id=None, is_direct=False, channel_idx=None, t
     if response.already_sent:
       return PendingReply(response.text or "", "streaming-sent", send_reply=False)
     return PendingReply(response.text or "", "streaming-result")
+  # The model may have answered with a CMD: directive instead of prose; run it
+  # and let the model summarise the real output.
+  if isinstance(response, str) and AI_CMD_PREFIX in response:
+    response = resolve_ai_commands(
+        response, sender_id, is_direct, channel_idx, thread_root_ts, system_prompt)
   return response
+
+
+# ---------------------------------------------------------------------------
+# AI command execution
+#
+# The model cannot call functions directly, so it emits a single-line directive
+# and we run it. Keeping this text-based (rather than provider tool-calling)
+# means it works identically on Ollama, Groq, OpenAI-compatible and any future
+# backend, and it is trivially debuggable from the radio logs.
+# ---------------------------------------------------------------------------
+AI_CMD_PREFIX = "CMD:"
+AI_CMD_MAX_HOPS = 2      # command -> AI summary -> optional second command
+# Set while the AI's command runs, so onboarding and other conversational
+# intercepts know to stay out of the way.
+_AI_ISSUED_COMMAND = False
+
+
+def _extract_ai_command(text: str) -> Optional[str]:
+  """Pull a `CMD: /command ...` directive out of an AI reply."""
+  if not text:
+    return None
+  for line in str(text).splitlines():
+    stripped = line.strip()
+    if stripped.upper().startswith(AI_CMD_PREFIX):
+      cmd = stripped[len(AI_CMD_PREFIX):].strip()
+      # The model sometimes wraps the command in backticks or quotes.
+      cmd = cmd.strip("`'\" ")
+      # send_to_* appends a " (2s)" timing suffix to every reply, so strip it
+      # or the argument list ends with garbage.
+      cmd = re.sub(r"\s*\(\d+(?:\.\d+)?s\)\s*$", "", cmd).strip()
+      if cmd.startswith("/"):
+        return cmd
+  return None
+
+
+def _run_ai_command(cmd_text: str, sender_id, is_direct: bool,
+                    channel_idx, thread_root_ts) -> str:
+  """Execute a command on the AI's behalf and return its plain-text result."""
+  global _AI_ISSUED_COMMAND
+  previous = _AI_ISSUED_COMMAND
+  _AI_ISSUED_COMMAND = True
+  try:
+    result = parse_incoming_text(
+      cmd_text,
+      sender_id=sender_id,
+      is_direct=is_direct,
+      channel_idx=channel_idx,
+      thread_root_ts=thread_root_ts,
+    )
+  except Exception as exc:
+    dprint(f"AI command '{cmd_text}' failed: {exc}")
+    return f"Command failed: {exc}"
+  finally:
+    _AI_ISSUED_COMMAND = previous
+  if result is None:
+    return "(no output)"
+  if isinstance(result, PendingReply):
+    return result.text or "(no output)"
+  if isinstance(result, StreamingResult):
+    return result.text or "(no output)"
+  return str(result)
+
+
+def resolve_ai_commands(response, sender_id, is_direct: bool, channel_idx,
+                        thread_root_ts, system_prompt: str) -> str:
+  """Turn `CMD:` directives in an AI reply into their real output.
+
+  The model gets one chance to summarise the command output, and may issue one
+  follow-up command from that summary (e.g. geocode then route). Bounded by
+  ``AI_CMD_MAX_HOPS`` so a confused model cannot loop.
+  """
+  if not isinstance(response, str) or AI_CMD_PREFIX not in response:
+    return response
+
+  text = response
+  for hop in range(AI_CMD_MAX_HOPS):
+    cmd = _extract_ai_command(text)
+    if not cmd:
+      break
+    output = _run_ai_command(cmd, sender_id, is_direct, channel_idx, thread_root_ts)
+    clean_log(f"AI ran {cmd.split()[0]}", "🤖", show_always=False)
+
+    followup_prompt = (
+      f"You asked to run: {cmd}\n"
+      f"Its output:\n{output}\n\n"
+      "Answer the user using this output. Reply with the final answer only — "
+      "no CMD: line, no preamble. Keep it under 200 characters. If another "
+      "command is genuinely required to answer, reply with a single line "
+      "starting with 'CMD: ' instead."
+    )
+    try:
+      text = send_to_openai(
+        followup_prompt,
+        sender_id=sender_id,
+        is_direct=is_direct,
+        channel_idx=channel_idx,
+        thread_root_ts=thread_root_ts,
+        system_prompt=system_prompt,
+        use_history=False,
+      )
+    except Exception as exc:
+      dprint(f"AI follow-up failed: {exc}")
+      return output
+    if not isinstance(text, str) or not text.strip():
+      return output
+
+  # Any leftover directive means the model never settled; show the raw result.
+  leftover = _extract_ai_command(text)
+  if leftover:
+    return _run_ai_command(leftover, sender_id, is_direct, channel_idx, thread_root_ts)
+  return text
 # -----------------------------
 # Helper: Validate/Strip PIN (for Home Assistant)
 # -----------------------------
@@ -18659,7 +18783,7 @@ def parse_incoming_text(text, sender_id, is_direct, channel_idx, thread_root_ts=
     # A pending yes/no confirmation or a bare control word must always reach its
     # handler; the onboarding tour would otherwise swallow it and the user could
     # never finish the action (or ever mute/unmute themselves).
-    _onboard_bypass = lower.strip() in ONBOARDING_BYPASS_WORDS or bool(
+    _onboard_bypass = _AI_ISSUED_COMMAND or lower.strip() in ONBOARDING_BYPASS_WORDS or bool(
       sender_key in PENDING_BLOCK_CONFIRM
       or sender_key in PENDING_WIPE_REQUESTS
       or sender_key in PENDING_UPDATE_CONFIRM
@@ -18698,7 +18822,11 @@ def parse_incoming_text(text, sender_id, is_direct, channel_idx, thread_root_ts=
         lower.startswith('/') and (lower.split()[0] in ADMIN_CONTROL_COMMANDS or sender_key in AUTHORIZED_ADMINS)
       )
       if settings.get("auto_onboard_new_users", True) and not is_admin_command:
-        if not is_user_onboarded(sender_key) and current_step is None:
+        # Commands the AI issues on a user's behalf must not be swallowed by
+        # the tour, or every AI tool call from a new user returns the welcome
+        # message instead of real data.
+        if (not is_user_onboarded(sender_key) and current_step is None
+                and not _AI_ISSUED_COMMAND):
           # First message from this user - offer onboarding
           start_user_onboarding(sender_key)
           welcome_msg = f"{get_welcome_message()}\n\n(Your message will be processed after onboarding, or reply 'exit' to skip onboarding for now.)"
