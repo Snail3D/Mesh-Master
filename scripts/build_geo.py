@@ -44,14 +44,34 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(PROJECT_ROOT, "data", "geo")
 OUT_PATH = os.path.join(DATA_DIR, "geo.pkl")
 
-# El Paso -> Las Cruces -> Truth or Consequences -> Albuquerque -> Santa Fe.
-# Generous padding so edge-of-corridor towns still resolve.
-DEFAULT_BBOX = (31.30, -107.30, 36.10, -105.60)  # S, W, N, E
+# El Paso -> Las Cruces -> Truth or Consequences -> Albuquerque -> Santa Fe,
+# including Juárez and the surrounding Mexican border area.
+DEFAULT_BBOX = (31.00, -107.60, 36.10, -105.60)  # S, W, N, E
 
-# States whose extracts can contribute to that corridor.
+# Named regions. Pick one with --region, or pass --bbox for anything else.
+REGIONS = {
+    "corridor": {
+        "bbox": (31.00, -107.60, 36.10, -105.60),
+        "sources": ("new-mexico", "texas", "mexico"),
+        "note": "El Paso / Juárez / Las Cruces / Albuquerque / Santa Fe",
+    },
+    "tx-nm": {
+        "bbox": (25.50, -107.50, 36.60, -93.40),
+        "sources": ("texas", "new-mexico"),
+        "note": "all of Texas and New Mexico",
+    },
+    "border": {
+        "bbox": (29.00, -108.50, 33.00, -104.00),
+        "sources": ("texas", "new-mexico", "mexico"),
+        "note": "wider border band incl. Chihuahua",
+    },
+}
+
+# Geofabrik extracts. Mexico is a single file (no per-state extracts).
 SOURCES = {
     "new-mexico": "https://download.geofabrik.de/north-america/us/new-mexico-latest.osm.pbf",
     "texas": "https://download.geofabrik.de/north-america/us/texas-latest.osm.pbf",
+    "mexico": "https://download.geofabrik.de/north-america/mexico-latest.osm.pbf",
 }
 
 POI_TAGS = {
@@ -304,16 +324,22 @@ def build(pbf_paths: List[str], bbox: Tuple[float, float, float, float]) -> dict
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--region", choices=sorted(REGIONS),
+                    help="preset area (corridor, tx-nm, border)")
     ap.add_argument("--bbox", help="S,W,N,E override")
     ap.add_argument("--from-pbf", nargs="+", help="use these .pbf files instead of downloading")
     ap.add_argument("--download-only", action="store_true")
     ap.add_argument("--out", default=OUT_PATH)
     args = ap.parse_args()
 
+    region = REGIONS.get(args.region) if args.region else None
     if args.bbox:
         bbox = tuple(float(x) for x in args.bbox.split(","))
         if len(bbox) != 4:
             return print("--bbox needs S,W,N,E") or 2
+    elif region:
+        bbox = region["bbox"]
+        print(f"region: {args.region} — {region['note']}")
     else:
         bbox = DEFAULT_BBOX
 
@@ -322,9 +348,10 @@ def main() -> int:
     if args.from_pbf:
         paths = args.from_pbf
     else:
+        names = region["sources"] if region else tuple(SOURCES)
         print("Downloading extracts…")
-        paths = [download(name, url, os.path.join(DATA_DIR, name + ".osm.pbf"))
-                 for name, url in SOURCES.items()]
+        paths = [download(name, SOURCES[name], os.path.join(DATA_DIR, name + ".osm.pbf"))
+                 for name in names]
     if args.download_only:
         print("Download-only; done.")
         return 0

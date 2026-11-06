@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.7.4] - 2026-11-06
+
+### Added
+- **Mexico in the map.** The corridor now covers Juárez and the surrounding
+  border area, and the builder gained `--region` presets: `corridor`
+  (default, TX+NM+Mexico), `border`, and `tx-nm` (all of Texas and New Mexico).
+
+### Fixed
+- **Compound place names failed to geocode.** `downtown el paso` returned
+  "could not find" because only exact place matches were tried. Lookups now
+  degrade: exact name, then progressively shorter suffixes, then the longest
+  substring match.
+
 ## [2.7.3] - 2026-11-06
 
 ### Added

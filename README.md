@@ -6,7 +6,7 @@
   <img src="https://ytcards.demolab.com/?id=X034-Q5VDd8&title=&lang=en&timestamp=&background_color=%230d1117&title_color=%23ffffff&stats_color=%23dedede&max_title_lines=1&width=480&border_radius=5&duration=" alt="Watch the video">
 </a>
 
-### v2.7.3 — Off-Grid AI Operations Suite
+### v2.7.4 — Off-Grid AI Operations Suite
 
 **MESH MASTER** is a resilient copilot for Meshtastic and MeshCore LoRa mesh networks. It remembers conversations, relays messages across networks, handles async messaging, runs games, and maintains operations even when internet is unavailable.
 
@@ -16,7 +16,7 @@
 
 ---
 
-## 🆕 What's New in v2.7.3
+## 🆕 What's New in v2.7.4
 
 - **Radio-to-Radio Directions** — `/address me to ELP-Moon` routes between two
   mesh nodes using their GPS adverts.
@@ -269,8 +269,10 @@ bounding box, and writes a single pickle that is loaded at runtime.
 # 1. pyosmium parses the raw .osm.pbf extracts
 .venv/bin/pip install osmium
 
-# 2. Build for the default corridor (El Paso → Las Cruces → Albuquerque → Santa Fe)
-PYTHONPATH=scripts/utilities .venv/bin/python scripts/build_geo.py
+# 2. Build a preset region
+PYTHONPATH=scripts/utilities .venv/bin/python scripts/build_geo.py --region corridor
+PYTHONPATH=scripts/utilities .venv/bin/python scripts/build_geo.py --region border
+PYTHONPATH=scripts/utilities .venv/bin/python scripts/build_geo.py --region tx-nm
 
 # ...or for your own area: S,W,N,E
 PYTHONPATH=scripts/utilities .venv/bin/python scripts/build_geo.py \
@@ -281,9 +283,18 @@ PYTHONPATH=scripts/utilities .venv/bin/python scripts/build_geo.py \
     --from-pbf data/geo/texas.osm.pbf data/geo/new-mexico.osm.pbf
 ```
 
-Extracts come from [Geofabrik](https://download.geofabrik.de/north-america/us.html)
-(`<state>-latest.osm.pbf`). The default sources are `new-mexico` and `texas`;
-edit `SOURCES` in the script to target another region.
+Extracts come from [Geofabrik](https://download.geofabrik.de/north-america.html)
+(`<state>-latest.osm.pbf`). Presets:
+
+| `--region` | Covers | Extracts |
+|---|---|---|
+| `corridor` (default) | El Paso, Juárez, Las Cruces, Albuquerque, Santa Fe | TX + NM + Mexico |
+| `border` | Wider border band incl. Chihuahua | TX + NM + Mexico |
+| `tx-nm` | All of Texas and New Mexico | TX + NM |
+
+Mexico is a single national extract on Geofabrik (no per-state files), so any
+region that includes Mexico downloads ~618 MB. Edit `SOURCES` / `REGIONS` in
+the script to add areas.
 
 | Output | Size (corridor) |
 |--------|-----------------|

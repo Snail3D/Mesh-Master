@@ -151,3 +151,19 @@ def test_route_points_rejects_offmap_coordinates(tmp_path):
     store = _store(tmp_path)
     result = store.route_points((0.0, 0.0), (31.8, -106.48))
     assert "error" in result
+
+
+def test_downtown_prefix_falls_back_to_city(tmp_path):
+    """'downtown El Paso' should resolve to the El Paso place entry."""
+    store = _store(tmp_path)
+    store.places["el paso"] = 4
+    hit = store.geocode("downtown el paso")
+    assert hit is not None
+    assert hit["match"] == "place"
+    assert hit["node"] == 4
+
+
+def test_unknown_place_returns_none(tmp_path):
+    store = _store(tmp_path)
+    store.places["el paso"] = 4
+    assert store.geocode("atlantis") is None

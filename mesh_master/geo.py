@@ -250,17 +250,49 @@ class GeoStore:
             if hit:
                 return hit
 
-        # Place name (Walmart, etc).
+        # Place name (Walmart, El Paso, downtown El Paso…).
         norm = _norm(q)
-        node = self.places.get(norm)
-        if node is not None:
-            return {"lat": self.lats[node], "lon": self.lons[node],
-                    "label": q, "match": "place", "node": node}
+        hit = self._lookup_place(norm, q)
+        if hit:
+            return hit
 
         # Bare street name -> midpoint of that street's address points.
         hit = self._lookup_street(norm)
         if hit:
             return hit
+        return None
+
+    def _lookup_place(self, norm: str, original: str) -> Optional[Dict[str, Any]]:
+        """Resolve a place name, degrading gracefully.
+
+        People write "downtown El Paso" or "west side" — a prefix on top of a
+        known city. Exact match first, then drop leading qualifiers until
+        something matches, so the useful part still resolves.
+        """
+        node = self.places.get(norm)
+        if node is not None:
+            return {"lat": self.lats[node], "lon": self.lons[node],
+                    "label": original, "match": "place", "node": node}
+
+        words = norm.split()
+        # Try progressively shorter suffixes: "downtown el paso" -> "el paso".
+        for start in range(1, len(words)):
+            candidate = " ".join(words[start:])
+            node = self.places.get(candidate)
+            if node is not None:
+                return {"lat": self.lats[node], "lon": self.lons[node],
+                        "label": candidate.title(), "match": "place",
+                        "node": node}
+        # Then substrings, longest match first so "el paso" beats "paso".
+        best = None
+        for key in self.places:
+            if key and key in norm:
+                if best is None or len(key) > len(best):
+                    best = key
+        if best:
+            node = self.places[best]
+            return {"lat": self.lats[node], "lon": self.lons[node],
+                    "label": best.title(), "match": "place", "node": node}
         return None
 
     def _build_street_nodes(self) -> Dict[str, List[int]]:
