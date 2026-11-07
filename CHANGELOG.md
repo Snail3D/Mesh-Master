@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.7.7] - 2026-11-06
+
+### Fixed
+- **The AI forgot the conversation almost immediately.** `ollama_context_chars`
+  was `400` in config, so the whole history was squeezed into 400 characters —
+  roughly two short messages. Real back-and-forth was cut off before the model
+  saw it, which is why it kept re-asking for information already given.
+  Default raised to `8000`, and `ollama_num_ctx` to `32768`.
+- **History truncation sliced mid-word.** The overflow was cut with
+  `history[-max_chars:]`, so the oldest line arrived as
+  `0030703: hey can you…` instead of `telegram_7340030703: hey can you…`.
+  Whole messages are now dropped from the oldest end, so every line the model
+  sees is intact.
+
 ## [2.7.6] - 2026-11-06
 
 ### Fixed

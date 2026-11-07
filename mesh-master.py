@@ -14327,13 +14327,14 @@ def build_ollama_history(sender_id=None, is_direct=False, channel_idx=None, thre
       line = f"{who}: {text}"
       out_lines.append(line)
     
-    history = "\n".join(out_lines)
-    
-    # Final character limit check (backup safety)
+    # Drop whole lines from the oldest end until the budget fits, rather than
+    # slicing mid-word: a character slice turned "telegram_7340030703: hey…"
+    # into "0030703: hey…", which reads as garbage to the model.
     truncated = False
-    if len(history) > max_chars:
+    while out_lines and sum(len(l) + 1 for l in out_lines) - 1 > max_chars:
+      out_lines.pop(0)
       truncated = True
-      history = history[-max_chars:]
+    history = "\n".join(out_lines)
     return history, truncated
   except Exception as e:
     dprint(f"build_ollama_history error: {e}")
