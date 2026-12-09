@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.7.8] - 2026-12-09
+
+### Fixed
+- **Replies vanished when the node was reached through a repeater.** The radio
+  caches a route per contact, and a reply was sent down that cached path with
+  the library's `send_msg()`, which reports `MSG_SENT` as soon as the radio
+  accepts the packet — no ACK, no retry, no fallback. Once a contact's cached
+  one-hop path went stale (the node moved out of direct range), every reply was
+  transmitted and lost, while the log still said `chunk 1/1 sent`. Inbound
+  messages arrived fine because they flood in, so the node looked mute but
+  alive. `send_direct()` now uses `send_msg_with_retry()`, which waits for the
+  peer's ACK, retries, and finally resets the route to flood. A send that
+  exhausts its attempts is reported as `send_direct: no ACK from <prefix>`
+  instead of a false success.
+- **Silent failures were indistinguishable from success.** `send_direct()` now
+  separates "no ACK at all" (`result is None`) from a hard `ERROR` response.
+  Send timeouts raised from 30s to 45s to cover the retry budget.
+- **Removed the unused `send_direct_with_retry()` duplicate.** Nothing called
+  it; `send_direct()` owns the retry behaviour now.
+
 ## [2.7.7] - 2026-11-06
 
 ### Fixed

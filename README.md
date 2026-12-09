@@ -6,7 +6,7 @@
   <img src="https://ytcards.demolab.com/?id=X034-Q5VDd8&title=&lang=en&timestamp=&background_color=%230d1117&title_color=%23ffffff&stats_color=%23dedede&max_title_lines=1&width=480&border_radius=5&duration=" alt="Watch the video">
 </a>
 
-### v2.7.7 — Off-Grid AI Operations Suite
+### v2.7.8 — Off-Grid AI Operations Suite
 
 **MESH MASTER** is a resilient copilot for Meshtastic and MeshCore LoRa mesh networks. It remembers conversations, relays messages across networks, handles async messaging, runs games, and maintains operations even when internet is unavailable.
 
@@ -16,7 +16,12 @@
 
 ---
 
-## 🆕 What's New in v2.7.7
+## 🆕 What's New in v2.7.8
+
+- **Reliable Replies Through Repeaters** — Direct messages now wait for the
+  peer's ACK, retry, and fall back to flooding the mesh, so a node reached via
+  a repeater no longer looks mute. A reply that never lands is logged instead
+  of reported as sent.
 
 - **Radio-to-Radio Directions** — `/address me to ELP-Moon` routes between two
   mesh nodes using their GPS adverts.

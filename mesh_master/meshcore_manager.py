@@ -197,10 +197,18 @@ class MeshCoreManager:
         self._set_status("Disconnected")
         logger.info("MeshCoreManager stopped")
 
-    def send_direct(self, dst_key: str, text: str, timeout: float = 30.0) -> bool:
+    def send_direct(self, dst_key: str, text: str, timeout: float = 45.0,
+                    ack_wait: bool = True) -> bool:
         """
         Send a direct message to a contact identified by public key prefix.
         Thread-safe; blocks until sent or timeout.
+
+        With ``ack_wait`` (the default) the send uses the library's
+        ``send_msg_with_retry``: it waits for the peer's ACK, retries on a
+        missed ACK, and finally resets the route to flood. Plain ``send_msg``
+        returns MSG_SENT as soon as the radio accepts the packet, so a reply
+        aimed down a stale 1-hop path is transmitted and lost silently — the
+        node looks mute from anywhere out of direct range.
         """
         # The app tags MeshCore destinations as "mc_<pubkeyprefix>"; the library
         # only accepts bare hex, so strip it here (ValueError otherwise).
@@ -215,12 +223,18 @@ class MeshCoreManager:
                 logger.error("send_direct failed: event loop is closed")
                 return False
 
-            future = asyncio.run_coroutine_threadsafe(
-                self._mc.commands.send_msg(dst_key, text),
-                self._loop,
-            )
+            if ack_wait:
+                coro = self._mc.commands.send_msg_with_retry(
+                    dst_key, text, max_attempts=3, max_flood_attempts=2,
+                )
+            else:
+                coro = self._mc.commands.send_msg(dst_key, text)
+            future = asyncio.run_coroutine_threadsafe(coro, self._loop)
             result = future.result(timeout=timeout)
 
+            if result is None:
+                logger.warning(f"send_direct: no ACK from {dst_key[:8]} (all attempts)")
+                return False
             if result.type == EventType.ERROR:
                 logger.error(f"send_msg returned ERROR: {result.payload}, {result.attributes}")
                 return False
@@ -236,7 +250,7 @@ class MeshCoreManager:
             return False
 
     def send_direct_chunks(self, dst_key: str, text: str, chunk_size: int = 150,
-                           chunk_delay: float = 3.0, timeout: float = 30.0) -> bool:
+                           chunk_delay: float = 3.0, timeout: float = 45.0) -> bool:
         """
         Send a direct message, splitting into chunks for LoRa.
         Waits chunk_delay seconds between chunks to avoid overwhelming the network.
@@ -272,22 +286,6 @@ class MeshCoreManager:
                 logger.info(f"send_direct_chunks: chunk {i+1}/{len(chunks)} sent ({len(chunk)} chars)")
         return all_ok
 
-    def send_direct_with_retry(self, dst_key: str, text: str, timeout: float = 30.0) -> bool:
-        """Send a direct message with automatic retry on failure."""
-        if isinstance(dst_key, str) and dst_key.startswith("mc_"):
-            dst_key = dst_key[3:]
-        if not self._is_ready():
-            return False
-        try:
-            future = asyncio.run_coroutine_threadsafe(
-                self._mc.commands.send_msg_with_retry(dst_key, text, max_attempts=3),
-                self._loop,
-            )
-            result = future.result(timeout=timeout)
-            return result is not None and result.type != EventType.ERROR
-        except Exception as exc:
-            logger.error(f"send_direct_with_retry failed: {exc}")
-            return False
 
     def send_channel(self, channel_idx: int, text: str, timeout: float = 15.0) -> bool:
         """
